@@ -1486,6 +1486,8 @@ class LLMService:
             _session = session_maker()
             self.complete_question(_session)
             if self.ds:
+                self.validate_history_ds(_session)
+
                 oid = self.ds.oid if isinstance(self.ds, CoreDatasource) else 1
                 ds_id = self.ds.id if isinstance(self.ds, CoreDatasource) else None
 
@@ -1529,8 +1531,6 @@ class LLMService:
                                                   'engine_type': self.ds.type_name or self.ds.type,
                                                   'type': 'datasource'}).decode() + '\n\n'
 
-            else:
-                self.validate_history_ds(_session)
 
             # check connection
             connected = check_connection(ds=self.ds, trans=None)
@@ -1975,6 +1975,8 @@ class LLMService:
                 current_ds = session.get(CoreDatasource, _ds.id)
                 if not current_ds:
                     raise SingleMessageError('chat.ds_is_invalid')
+                if isinstance(_ds, CoreDatasource):
+                    self.ds = CoreDatasource(**current_ds.model_dump())
             except Exception as e:
                 raise SingleMessageError("chat.ds_is_invalid")
         else:
