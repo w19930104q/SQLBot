@@ -675,6 +675,9 @@ def update_terminology(session: SessionDep, info: TerminologyInfo, oid: int, tra
     if exists:
         raise Exception(trans("i18n_terminology.exists_in_db"))
 
+    old_word = session.execute(
+        select(Terminology.word).where(and_(Terminology.id == info.id, Terminology.oid == oid))
+    ).scalar_one_or_none()
     stmt = update(Terminology).where(and_(Terminology.id == info.id)).values(
         embedding=case((Terminology.word.is_distinct_from(info.word.strip()), None), else_=Terminology.embedding),
         word=info.word.strip(),
@@ -688,6 +691,7 @@ def update_terminology(session: SessionDep, info: TerminologyInfo, oid: int, tra
     # synonym removal/addition and scope propagation in one transaction.
     if session.execute(stmt).rowcount != 1:
         raise Exception(trans('i18n_terminology.terminology_not_exists'))
+    word_changed = info.word.strip() != old_word
     desired_words = {word.strip() for word in other_words if word.strip()}
     children = session.execute(
         select(Terminology.id, Terminology.word).where(Terminology.pid == info.id)
@@ -715,6 +719,16 @@ def update_terminology(session: SessionDep, info: TerminologyInfo, oid: int, tra
             datasource_ids=datasource_ids,
             advanced_application=info.advanced_application,
         ))
+    if word_changed:
+        child_ids = [row[0] for row in session.execute(
+            select(Terminology.id).where(Terminology.pid == info.id)
+        ).all()]
+        if child_ids:
+            session.execute(
+                update(Terminology)
+                .where(Terminology.id.in_(child_ids))
+                .values(embedding=None)
+            )
     session.commit()
 
     # embedding
@@ -738,12 +752,22 @@ def enable_terminology(session: SessionDep, id: int, enabled: bool, trans: Trans
     if count == 0:
         raise Exception(trans('i18n_terminology.terminology_not_exists'))
 
+    if not enabled:
+        session.execute(
+            update(Terminology)
+            .where(and_(Terminology.oid == oid, or_(Terminology.id == id, Terminology.pid == id)))
+            .values(embedding=None)
+        )
+
     stmt = update(Terminology).where(
         and_(Terminology.oid == oid, or_(Terminology.id == id, Terminology.pid == id))).values(
         enabled=enabled,
     )
     session.execute(stmt)
     session.commit()
+
+    if enabled:
+        run_save_terminology_embeddings([id])
 
 
 def run_fill_empty_embeddings(session_maker):
@@ -891,7 +915,10 @@ def select_terminology_by_word(session: SessionDep, word: str, oid: int, datasou
         return []
 
     t_list = session.query(Terminology.id, Terminology.pid, Terminology.word, Terminology.description).filter(
-        or_(Terminology.id.in_(_ids), Terminology.pid.in_(_ids))).all()
+        and_(
+            or_(Terminology.id.in_(_ids), Terminology.pid.in_(_ids)),
+            Terminology.enabled == True,
+        )).all()
     for row in t_list:
         pid = str(row.pid) if row.pid is not None else str(row.id)
         if _map.get(pid) is None:
