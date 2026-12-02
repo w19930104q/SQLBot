@@ -36,7 +36,7 @@ from apps.chat.curd.chat import save_question, save_sql_answer, save_sql, \
     get_old_questions, save_analysis_predict_record, rename_chat, get_chart_config, \
     get_chat_chart_data, list_generate_sql_logs, list_generate_chart_logs, start_log, end_log, \
     get_last_execute_sql_error, format_json_data, format_chart_fields, get_chat_brief_generate, get_chat_predict_data, \
-    get_chat_chart_config, trigger_log_error
+    get_chat_chart_config, trigger_log_error, _update_opening_record_datasource
 from apps.chat.models.chat_model import ChatQuestion, ChatRecord, Chat, RenameChat, ChatLog, OperationEnum, \
     ChatFinishStep, AxisObj, SystemPromptMessage, HumanPromptMessage, AIPromptMessage
 from apps.chat.task.question_completion import QuestionCompletion
@@ -170,8 +170,15 @@ class LLMService:
                 if _ds.oid != self.oid:
                     raise SingleMessageError(
                         f"Datasource with id {chat_question.datasource_id} does not belong to current workspace")
+                previous_datasource = chat.datasource
                 chat.datasource = _ds.id
                 chat.engine_type = _ds.type_name
+                # clear stale recommended questions when datasource changes
+                chat.recommended_question = None
+                chat.recommended_question_answer = None
+                chat.recommended_generate = False
+                if previous_datasource != chat.datasource:
+                    _update_opening_record_datasource(session, chat.id, _ds)
                 # save chat
                 session.add(chat)
                 session.flush()
@@ -192,8 +199,8 @@ class LLMService:
                     raise SingleMessageError("No available datasource configuration found")
                 chat_question.engine = (ds.type_name if ds.type != 'excel' else 'PostgreSQL') + get_version(ds)
 
-        self.generate_sql_logs = list_generate_sql_logs(session=session, chart_id=chat_id)
-        self.generate_chart_logs = list_generate_chart_logs(session=session, chart_id=chat_id)
+        self.generate_sql_logs = list_generate_sql_logs(session=session, chart_id=chat_id, datasource_id=chat.datasource)
+        self.generate_chart_logs = list_generate_chart_logs(session=session, chart_id=chat_id, datasource_id=chat.datasource)
 
         self.change_title = not get_chat_brief_generate(session=session, chat_id=chat_id)
 
@@ -821,7 +828,8 @@ class LLMService:
         guess_msg: List[Union[BaseMessage, dict[str, Any]]] = []
         guess_msg.append(SystemPromptMessage(content=self.chat_question.guess_sys_question(self.articles_number)))
 
-        old_questions = list(map(lambda q: q.strip(), get_old_questions(_session, self.record.datasource)))
+        current_ds_id = self.ds.id if isinstance(self.ds, CoreDatasource) else None
+        old_questions = list(map(lambda q: q.strip(), get_old_questions(_session, current_ds_id)))
         guess_msg.append(
             HumanMessage(content=self.chat_question.guess_user_question(orjson.dumps(old_questions).decode())))
 
@@ -972,7 +980,12 @@ class LLMService:
                     raise SingleMessageError(self.trans('i18n_permission.permission_resource_limit'))
                 _datasource = data['id']
                 _chat = _session.get(Chat, self.record.chat_id)
+                previous_datasource = _chat.datasource
                 _chat.datasource = _datasource
+                # clear stale recommended questions when datasource changes
+                _chat.recommended_question = None
+                _chat.recommended_question_answer = None
+                _chat.recommended_generate = False
                 if self.current_assistant and self.current_assistant.type in dynamic_ds_types:
                     _ds = self.out_ds_instance.get_ds(data['id'])
                     self.ds = _ds
@@ -991,6 +1004,8 @@ class LLMService:
 
                     _engine_type = self.chat_question.engine
                     _chat.engine_type = _ds.type_name
+                if previous_datasource != _chat.datasource and isinstance(_ds, CoreDatasource):
+                    _update_opening_record_datasource(_session, _chat.id, _ds)
                 # save chat
                 with _session.begin_nested():
                     # 为了能继续记日志，先单独处理下事务

@@ -704,11 +704,18 @@ def get_chat_brief_generate(session: SessionDep, chat_id: int):
         return False
 
 
-def list_generate_sql_logs(session: SessionDep, chart_id: int) -> List[ChatLog]:
+def list_generate_sql_logs(session: SessionDep, chart_id: int, datasource_id: int = None) -> List[ChatLog]:
     stmt = select(ChatLog).where(
         and_(ChatLog.pid.in_(select(ChatRecord.id).where(and_(ChatRecord.chat_id == chart_id))),
              ChatLog.type == TypeEnum.CHAT, ChatLog.operate == OperationEnum.GENERATE_SQL)).order_by(
         ChatLog.start_time)
+    if datasource_id is not None:
+        stmt = select(ChatLog).where(
+            and_(ChatLog.pid.in_(select(ChatRecord.id).where(and_(
+                ChatRecord.chat_id == chart_id,
+                ChatRecord.datasource == datasource_id))),
+                ChatLog.type == TypeEnum.CHAT, ChatLog.operate == OperationEnum.GENERATE_SQL)).order_by(
+            ChatLog.start_time)
     result = session.execute(stmt).all()
     _list = []
     for row in result:
@@ -717,11 +724,18 @@ def list_generate_sql_logs(session: SessionDep, chart_id: int) -> List[ChatLog]:
     return _list
 
 
-def list_generate_chart_logs(session: SessionDep, chart_id: int) -> List[ChatLog]:
+def list_generate_chart_logs(session: SessionDep, chart_id: int, datasource_id: int = None) -> List[ChatLog]:
     stmt = select(ChatLog).where(
         and_(ChatLog.pid.in_(select(ChatRecord.id).where(and_(ChatRecord.chat_id == chart_id))),
              ChatLog.type == TypeEnum.CHAT, ChatLog.operate == OperationEnum.GENERATE_CHART)).order_by(
         ChatLog.start_time)
+    if datasource_id is not None:
+        stmt = select(ChatLog).where(
+            and_(ChatLog.pid.in_(select(ChatRecord.id).where(and_(
+                ChatRecord.chat_id == chart_id,
+                ChatRecord.datasource == datasource_id))),
+                ChatLog.type == TypeEnum.CHAT, ChatLog.operate == OperationEnum.GENERATE_CHART)).order_by(
+            ChatLog.start_time)
     result = session.execute(stmt).all()
     _list = []
     for row in result:
@@ -1216,3 +1230,29 @@ def get_old_questions(session: SessionDep, datasource: int):
     for r in result:
         records.append(r.question)
     return records
+
+
+def _update_opening_record_datasource(session: SessionDep, chat_id: int, ds: CoreDatasource):
+    """Update the opening record's datasource and recommended questions when datasource changes."""
+    stmt = select(ChatRecord).where(
+        and_(ChatRecord.chat_id == chat_id, ChatRecord.first_chat.is_(True))
+    ).order_by(ChatRecord.create_time).limit(1)
+    result = session.execute(stmt).scalars().first()
+    if not result:
+        return
+    opening_record = result
+    opening_record.datasource = ds.id
+    opening_record.engine_type = ds.type_name
+    if ds.recommended_config == 2:
+        questions = get_datasource_recommended_chart(session, ds.id)
+        opening_record.recommended_question = orjson.dumps(questions).decode()
+        opening_record.recommended_question_answer = orjson.dumps({
+            "content": questions
+        }).decode()
+    else:
+        opening_record.recommended_question = None
+        opening_record.recommended_question_answer = None
+    session.add(opening_record)
+    session.flush()
+
+
