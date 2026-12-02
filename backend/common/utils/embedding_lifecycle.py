@@ -8,9 +8,9 @@ cannot undo invalidation or replace a newer result. A deleted row stays deleted.
 
 import hashlib
 
-from sqlalchemy import select, text, update
+from sqlalchemy import or_, select, text, update
 
-from apps.ai_model.embedding import EmbeddingModelCache
+from apps.ai_model.embedding import EmbeddingModelCache, embedding_model_id
 from apps.datasource.embedding.utils import parse_valid_embedding
 from common.core.embedding_config import load_embedding_config
 from common.utils.utils import SQLBotLogUtil
@@ -48,13 +48,23 @@ def generate_missing_embeddings(session_maker, model, input_column, condition=No
     reread avoids generating vectors already completed by another process. A
     failed batch gets three attempts; failures remain NULL and are reported to
     the Future after other batches have had their chance, never marked complete.
+
+    Rows whose model_id differs from the current deployed model are treated as
+    missing so a model swap triggers automatic regeneration.
     """
     session = session_maker()
     failed = []
     try:
         if not load_embedding_config(session).enabled:
             return
-        query = select(model.id).where(model.embedding.is_(None)).order_by(model.id)
+        current_model = embedding_model_id()
+        query = select(model.id).where(
+            or_(
+                model.embedding.is_(None),
+                model.model_id.is_(None),
+                model.model_id != current_model,
+            )
+        ).order_by(model.id)
         if condition is not None:
             query = query.where(condition)
         ids = session.execute(query).scalars().all()
@@ -70,31 +80,39 @@ def generate_missing_embeddings(session_maker, model, input_column, condition=No
                     # Read scalar tuples, not expiring ORM objects. The exact
                     # original input must survive commits and concurrent edits.
                     inputs = session.execute(
-                        select(model.id, input_column)
-                        .where(model.id.in_(batch), model.embedding.is_(None))
+                        select(model.id, input_column, model.embedding, model.model_id)
+                        .where(model.id.in_(batch))
                         .order_by(model.id)
                     ).all()
                     if inputs:
-                        vectors = EmbeddingModelCache.get_model().embed_documents(
-                            [value for _, value in inputs]
-                        )
-                        if len(vectors) != len(inputs):
-                            raise ValueError(
-                                "Embedding provider returned the wrong vector count"
+                        stale = [
+                            (rid, inp)
+                            for rid, inp, emb, mid in inputs
+                            if emb is None or mid is None or mid != current_model
+                        ]
+                        if stale:
+                            vectors = EmbeddingModelCache.get_model().embed_documents(
+                                [value for _, value in stale]
                             )
-                        for (resource_id, original_input), vector in zip(
-                            inputs, vectors, strict=True
-                        ):
-                            vector = parse_valid_embedding(vector)
-                            session.execute(
-                                update(model)
-                                .where(
-                                    model.id == resource_id,
-                                    input_column == original_input,
-                                    model.embedding.is_(None),
+                            if len(vectors) != len(stale):
+                                raise ValueError(
+                                    "Embedding provider returned the wrong vector count"
                                 )
-                                .values(embedding=vector)
-                            )
+                            for (resource_id, original_input), vector in zip(
+                                stale, vectors, strict=True
+                            ):
+                                vector = parse_valid_embedding(vector)
+                                session.execute(
+                                    update(model)
+                                    .where(
+                                        model.id == resource_id,
+                                        input_column == original_input,
+                                    )
+                                    .values(
+                                        embedding=vector,
+                                        model_id=current_model,
+                                    )
+                                )
                     session.commit()
                     break
                 except Exception:

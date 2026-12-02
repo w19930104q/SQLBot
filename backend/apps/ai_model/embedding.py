@@ -11,6 +11,10 @@ from common.core.config import settings
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
 
 
+def embedding_model_id() -> str:
+    return settings.DEFAULT_EMBEDDING_MODEL
+
+
 class EmbeddingModelInfo(BaseModel):
     folder: str
     name: str

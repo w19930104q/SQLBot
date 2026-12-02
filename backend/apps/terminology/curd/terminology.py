@@ -6,7 +6,7 @@ from xml.dom.minidom import parseString
 from sqlalchemy import and_, or_, select, func, delete, update, text, BigInteger, case
 from sqlalchemy.orm import aliased
 
-from apps.ai_model.embedding import EmbeddingModelCache
+from apps.ai_model.embedding import EmbeddingModelCache, embedding_model_id
 from apps.ai_model.query_embedding import QueryEmbeddingUnavailable, embed_query
 from apps.datasource.embedding.utils import parse_valid_embedding
 from apps.datasource.models.datasource import CoreDatasource
@@ -677,6 +677,7 @@ def update_terminology(session: SessionDep, info: TerminologyInfo, oid: int, tra
 
     stmt = update(Terminology).where(and_(Terminology.id == info.id)).values(
         embedding=case((Terminology.word.is_distinct_from(info.word.strip()), None), else_=Terminology.embedding),
+        model_id=case((Terminology.word.is_distinct_from(info.word.strip()), None), else_=Terminology.model_id),
         word=info.word.strip(),
         description=info.description.strip(),
         specific_ds=specific_ds,
@@ -762,12 +763,13 @@ def save_embeddings(session_maker, ids: List[int]):
 embedding_sql = """
 SELECT id, pid, word, similarity
 FROM
-(SELECT id, pid, word, oid, specific_ds, datasource_ids, enabled,
+(SELECT id, pid, word, oid, specific_ds, datasource_ids, enabled, model_id,
 ( 1 - (embedding <=> :embedding_array) ) AS similarity
 FROM terminology AS child
 ) TEMP
 WHERE similarity > :similarity AND oid = :oid AND enabled = true
 AND (specific_ds = false OR specific_ds IS NULL)
+AND (model_id = :model_id OR model_id IS NULL)
 ORDER BY similarity DESC
 LIMIT :top_count
 """
@@ -775,7 +777,7 @@ LIMIT :top_count
 embedding_sql_with_datasource = """
 SELECT id, pid, word, similarity
 FROM
-(SELECT id, pid, word, oid, specific_ds, datasource_ids, enabled,
+(SELECT id, pid, word, oid, specific_ds, datasource_ids, enabled, model_id,
 ( 1 - (embedding <=> :embedding_array) ) AS similarity
 FROM terminology AS child
 ) TEMP
@@ -785,6 +787,7 @@ AND (
      OR
     (specific_ds = true AND datasource_ids IS NOT NULL AND datasource_ids @> jsonb_build_array(:datasource))
 )
+AND (model_id = :model_id OR model_id IS NULL)
 ORDER BY similarity DESC
 LIMIT :top_count
 """
@@ -792,12 +795,13 @@ LIMIT :top_count
 embedding_sql_with_advanced_application = """
 SELECT id, pid, word, similarity
 FROM
-(SELECT id, pid, word, oid, specific_ds, advanced_application, enabled,
+(SELECT id, pid, word, oid, specific_ds, advanced_application, enabled, model_id,
 ( 1 - (embedding <=> :embedding_array) ) AS similarity
 FROM terminology AS child
 ) TEMP
 WHERE similarity > :similarity AND oid = :oid AND enabled = true
 AND advanced_application = :advanced_application_id
+AND (model_id = :model_id OR model_id IS NULL)
 ORDER BY similarity DESC
 LIMIT :top_count
 """
@@ -858,14 +862,15 @@ def select_terminology_by_word(session: SessionDep, word: str, oid: int, datasou
                 if advanced_application_id is not None:
                     results = session.execute(text(embedding_sql_with_advanced_application),
                                               {'embedding_array': str(embedding), 'oid': oid, 'similarity': config.terminology_similarity, 'top_count': config.terminology_top_count,
-                                               'advanced_application_id': advanced_application_id}).fetchall()
+                                               'advanced_application_id': advanced_application_id, 'model_id': embedding_model_id()}).fetchall()
                 elif datasource is not None:
                     results = session.execute(text(embedding_sql_with_datasource),
                                               {'embedding_array': str(embedding), 'oid': oid, 'similarity': config.terminology_similarity, 'top_count': config.terminology_top_count,
-                                               'datasource': datasource}).fetchall()
+                                               'datasource': datasource, 'model_id': embedding_model_id()}).fetchall()
                 else:
                     results = session.execute(text(embedding_sql),
-                                              {'embedding_array': str(embedding), 'oid': oid, 'similarity': config.terminology_similarity, 'top_count': config.terminology_top_count}).fetchall()
+                                              {'embedding_array': str(embedding), 'oid': oid, 'similarity': config.terminology_similarity, 'top_count': config.terminology_top_count,
+                                               'model_id': embedding_model_id()}).fetchall()
 
                 for row in results:
                     _list.append(Terminology(id=row.id, word=row.word, pid=row.pid))

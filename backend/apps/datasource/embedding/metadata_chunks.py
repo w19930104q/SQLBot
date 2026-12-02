@@ -13,6 +13,7 @@ from apps.datasource.embedding.utils import (
     parse_valid_embedding,
 )
 from apps.datasource.models.metadata_embedding import MetadataEmbedding
+from apps.ai_model.embedding import embedding_model_id
 from common.core.config import settings
 
 FORMAT_VERSION = 1
@@ -24,7 +25,7 @@ def fingerprint(text: str) -> str:
 
 def model_id() -> str:
     # The deployed model is immutable for a running service (see embedding ADR).
-    return settings.DEFAULT_EMBEDDING_MODEL
+    return embedding_model_id()
 
 
 def chunk_text(text: str, model: Any) -> list[str]:

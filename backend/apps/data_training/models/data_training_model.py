@@ -16,6 +16,7 @@ class DataTraining(SQLModel, table=True):
     question: Optional[str] = Field(max_length=255)
     description: Optional[str] = Field(sa_column=Column(Text, nullable=True))
     embedding: Optional[List[float]] = Field(sa_column=Column(VECTOR(), nullable=True))
+    model_id: Optional[str] = Field(sa_column=Column(Text, nullable=True))
     enabled: Optional[bool] = Field(sa_column=Column(Boolean, default=True))
     advanced_application: Optional[int] = Field(sa_column=Column(BigInteger, nullable=True))
 

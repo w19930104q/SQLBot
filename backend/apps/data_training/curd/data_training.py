@@ -6,7 +6,7 @@ from xml.dom.minidom import parseString
 from sqlalchemy import case, and_, select, func, delete, update, or_
 from sqlalchemy import text
 
-from apps.ai_model.embedding import EmbeddingModelCache
+from apps.ai_model.embedding import EmbeddingModelCache, embedding_model_id
 from apps.ai_model.query_embedding import QueryEmbeddingUnavailable, embed_query
 from apps.datasource.embedding.utils import parse_valid_embedding
 from apps.data_training.models.data_training_model import DataTrainingInfo, DataTraining, DataTrainingInfoResult
@@ -270,6 +270,7 @@ def update_training(session: SessionDep, info: DataTrainingInfo, oid: int, trans
 
     stmt = update(DataTraining).where(and_(DataTraining.id == info.id)).values(
         embedding=case((DataTraining.question.is_distinct_from(info.question.strip()), None), else_=DataTraining.embedding),
+        model_id=case((DataTraining.question.is_distinct_from(info.question.strip()), None), else_=DataTraining.model_id),
         question=info.question.strip(),
         description=info.description.strip(),
         datasource=info.datasource,
@@ -462,22 +463,24 @@ def save_embeddings(session_maker, ids: List[int]):
 embedding_sql = """
 SELECT id, datasource, question, similarity
 FROM
-(SELECT id, datasource, question, oid, enabled,
+(SELECT id, datasource, question, oid, enabled, model_id,
 ( 1 - (embedding <=> :embedding_array) ) AS similarity
 FROM data_training AS child
 ) TEMP
 WHERE similarity > :similarity and oid = :oid and datasource = :datasource and enabled = true
+AND (model_id = :model_id OR model_id IS NULL)
 ORDER BY similarity DESC
 LIMIT :top_count
 """
 embedding_sql_in_advanced_application = """
 SELECT id, advanced_application, question, similarity
 FROM
-(SELECT id, advanced_application, question, oid, enabled,
+(SELECT id, advanced_application, question, oid, enabled, model_id,
 ( 1 - (embedding <=> :embedding_array) ) AS similarity
 FROM data_training AS child
 ) TEMP
 WHERE similarity > :similarity and oid = :oid and advanced_application = :advanced_application and enabled = true
+AND (model_id = :model_id OR model_id IS NULL)
 ORDER BY similarity DESC
 LIMIT :top_count
 """
@@ -523,10 +526,11 @@ def select_training_by_question(session: SessionDep, question: str, oid: int, da
                 if advanced_application_id is not None:
                     results = session.execute(text(embedding_sql_in_advanced_application),
                                               {'embedding_array': str(embedding), 'oid': oid, 'similarity': config.data_training_similarity, 'top_count': config.data_training_top_count,
-                                               'advanced_application': advanced_application_id})
+                                               'advanced_application': advanced_application_id, 'model_id': embedding_model_id()})
                 else:
                     results = session.execute(text(embedding_sql),
-                                              {'embedding_array': str(embedding), 'oid': oid, 'similarity': config.data_training_similarity, 'top_count': config.data_training_top_count, 'datasource': datasource})
+                                              {'embedding_array': str(embedding), 'oid': oid, 'similarity': config.data_training_similarity, 'top_count': config.data_training_top_count, 'datasource': datasource,
+                                               'model_id': embedding_model_id()})
 
                 for row in results:
                     _list.append(DataTraining(id=row.id, question=row.question))
