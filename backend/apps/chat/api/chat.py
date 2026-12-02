@@ -483,6 +483,16 @@ async def export_excel(session: SessionDep, current_user: CurrentUser, chat_reco
             status_code=500,
             detail=f"ChatRecord with id {chat_record_id} not Owned by the current user"
         )
+    if not chat_record.finish:
+        raise HTTPException(
+            status_code=500,
+            detail=trans("i18n_excel_export.record_not_finished")
+        )
+    if chat_record.error:
+        raise HTTPException(
+            status_code=500,
+            detail=trans("i18n_excel_export.record_has_error")
+        )
     is_predict_data = chat_record.predict_record_id is not None
 
     _origin_data = format_json_data(get_chat_chart_data(chat_record_id=chat_record_id, session=session))

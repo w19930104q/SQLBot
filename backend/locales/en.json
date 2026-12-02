@@ -156,7 +156,9 @@
     "datasource_cannot_be_none": "Datasource cannot be empty"
   },
   "i18n_excel_export": {
-    "data_is_empty": "Form data is empty, unable to export data"
+    "data_is_empty": "Form data is empty, unable to export data",
+    "record_not_finished": "Query has not yet completed, unable to export data",
+    "record_has_error": "Query execution error, unable to export data"
   },
   "i18n_excel_import": {
     "col_num_not_match": "Number of columns in Excel does not match"

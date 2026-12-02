@@ -1138,13 +1138,15 @@ def save_error_message(session: SessionDep, record_id: int, message: str) -> Cha
     record.error = message
     record.finish = True
     record.finish_time = datetime.datetime.now()
+    record.data = None
 
     result = ChatRecord(**record.model_dump())
 
     stmt = update(ChatRecord).where(and_(ChatRecord.id == record.id)).values(
         error=record.error,
         finish=record.finish,
-        finish_time=record.finish_time
+        finish_time=record.finish_time,
+        data=record.data,
     )
 
     session.execute(stmt)

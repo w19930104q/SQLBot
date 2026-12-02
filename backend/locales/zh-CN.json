@@ -156,7 +156,9 @@
     "datasource_cannot_be_none": "数据源不能为空"
   },
   "i18n_excel_export": {
-    "data_is_empty": "表单数据为空，无法导出数据"
+    "data_is_empty": "表单数据为空，无法导出数据",
+    "record_not_finished": "查询尚未完成，无法导出数据",
+    "record_has_error": "查询执行出错，无法导出数据"
   },
   "i18n_excel_import": {
     "col_num_not_match": "EXCEL列数量不匹配"
